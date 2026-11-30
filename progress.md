@@ -5,10 +5,11 @@
 ## Current status
 - **Date started:** 2026-11-30
 - **Week:** 1 of 24
-- **Phase:** 0 (Environment), nearly done: only the first commit + GitHub push remain
-- **Next session goal:** Push repo; download Qwen 4B Q4_K_M + Whisper base.en; run `llama-cli`, note tok/s; start Phase 1
-- **Blockers:** GitHub login (`gh auth login`) and git name/email need to be set by Lahar
-- **Hours this week:** ~1 / 15
+- **Phase:** 1 (Local LLM engine). Phase 0 done 2026-11-30
+- **Repo:** https://github.com/Lahar240603/achilles-song (public)
+- **Next session goal:** Qwen3-4B in `llama-server` (OpenAI API) with the chat template; first curl + streaming request; read up on prefill vs decode
+- **Blockers:** none
+- **Hours this week:** ~2 / 15
 
 ---
 
@@ -18,7 +19,7 @@
 - [x] Xcode CLT, Homebrew, Python 3.12, CMake, Git
 - [x] `brew install llama.cpp whisper-cpp postgresql@17`
 - [x] Repo created with the roadmap structure, `.venv`, pre-commit
-- [ ] Pushed to GitHub
+- [x] Pushed to GitHub
 
 ### Phase 1 — Local LLM engine (Weeks 1–3)
 - [ ] Qwen 3B/4B Q4 running in `llama-server`
@@ -94,11 +95,12 @@
 
 | Date | Runtime | Model | Quant | Ctx | TTFT (ms) | Tok/s | Peak mem (GB) | Notes |
 |---|---|---|---|---|---|---|---|---|
-| | | | | | | | | |
+| 2026-11-30 | llama.cpp b12774 (llama-bench) | Qwen3-4B | Q4_K_M | 512 | — | pp512: 1283, tg128: 45.8 | — | Metal, 3 reps; free mem 49% → 38% |
+| 2026-11-30 | llama.cpp b12774 (llama-completion) | Qwen3-4B | Q4_K_M | 4096 | 205 (15-tok prompt, excl. 279 ms load) | 45.8 decode | 3.27 RSS | RSS includes mmapped weights; no chat template, so output rambles |
 
 | Date | Pipeline version | STT (ms) | First audio (ms) | End-to-end (ms) | Underruns | Notes |
 |---|---|---|---|---|---|---|
-| | | | | | | |
+| | 2026-11-30 | whisper-cli base.en only | 152 total (3.2 s clip) | — | — | — | Metal; transcript exact; RSS 0.42 GB |
 
 ---
 
@@ -134,5 +136,6 @@
 ### 2026-11-30 — Week 1 — ~1 hr
 **Did:** Found CLT, Homebrew 5.0, Git 2.52, CMake already installed. Installed python@3.12 (3.12.16), llama.cpp (1.1.0, build 12774), whisper-cpp, postgresql@17 (17.12, not started), gh. Created §6 folder layout, `.venv` (3.12), `.gitignore`, `pyproject.toml` (ruff), `.clang-format`, `.pre-commit-config.yaml` (ruff-check, ruff-format, clang-format, hygiene hooks); `pre-commit run --all-files` passes. Wrote `docs/SETUP.md`. `git init -b main`, all files staged.
 **Learned:** System `python3` is Apple's 3.9; always use `python3.12` / the venv. `postgresql@17` is keg-only (psql not on PATH).
-**Stuck on:** No git identity or GitHub auth on this Mac yet, so no commit/push.
-**Next:** `gh auth login`, set git name/email, first commit, create + push `achilles-song`. Then download Qwen 4B Q4_K_M and run `llama-cli` / `llama-bench`.
+**Then (same day, after Lahar logged in to gh):** First commit, pushed public repo `achilles-song`. Downloaded Qwen3-4B Q4_K_M (2.3 GB, official Qwen/Qwen3-4B-GGUF; there's no official 2507-Instruct GGUF) and Whisper ggml-base.en (141 MB). llama-bench: prefill 1283 tok/s, decode 45.8 tok/s. whisper-cli transcribed a 3.2 s `say` clip exactly in 152 ms. Phase 0 done.
+**Learned:** Decode 45.8 tok/s × 2.32 GiB weights ≈ 114 GB/s effective, near the M5's memory bandwidth: decode streams every weight once per token. Prefill is ~28× faster per token because it batches tokens into matrix-matrix work (compute-bound).
+**Next:** `llama-server` with chat template; Phase 1 reading.
