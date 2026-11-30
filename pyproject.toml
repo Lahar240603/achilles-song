@@ -1,0 +1,13 @@
+[project]
+name = "achilles-song"
+version = "0.0.1"
+description = "Local-first, real-time voice AI assistant for Apple Silicon"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+# E/F = pycodestyle + pyflakes, I = import sorting, B = bugbear, UP = pyupgrade
+select = ["E", "F", "I", "B", "UP"]
