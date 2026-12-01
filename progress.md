@@ -7,9 +7,9 @@
 - **Week:** 1 of 24
 - **Phase:** 1 (Local LLM engine). Phase 0 done 2026-11-30
 - **Repo:** https://github.com/Lahar240603/achilles-song (public)
-- **Next session goal:** Qwen3-4B in `llama-server` (OpenAI API) with the chat template; first curl + streaming request; read up on prefill vs decode
+- **Next session goal:** Same model in `mlx-lm`, then the `LLMClient` interface (llama.cpp + MLX backends, async token streaming)
 - **Blockers:** none
-- **Hours this week:** ~2 / 15
+- **Hours this week:** ~4 / 15
 
 ---
 
@@ -22,12 +22,12 @@
 - [x] Pushed to GitHub
 
 ### Phase 1 — Local LLM engine (Weeks 1–3)
-- [ ] Qwen 3B/4B Q4 running in `llama-server`
+- [x] Qwen 3B/4B Q4 running in `llama-server`
 - [ ] Same model running in `mlx-lm`
 - [ ] `LLMClient` interface with llama.cpp + MLX backends
 - [ ] Token streaming
-- [ ] Benchmark script (TTFT, tok/s, peak memory)
-- [ ] `benchmarks/llm_baseline.md` written
+- [ ] Benchmark script (TTFT, tok/s, peak memory) — llama-server streaming version done; sweep over model/quant/ctx still to do
+- [ ] `benchmarks/llm_baseline.md` written — started (llama-server section)
 - [ ] Can explain prefill vs decode, KV cache, quantization
 
 ### Phase 2 — Speech pipeline (Weeks 4–5)
@@ -97,6 +97,9 @@
 |---|---|---|---|---|---|---|---|---|
 | 2026-11-30 | llama.cpp b12774 (llama-bench) | Qwen3-4B | Q4_K_M | 512 | — | pp512: 1283, tg128: 45.8 | — | Metal, 3 reps; free mem 49% → 38% |
 | 2026-11-30 | llama.cpp b12774 (llama-completion) | Qwen3-4B | Q4_K_M | 4096 | 205 (15-tok prompt, excl. 279 ms load) | 45.8 decode | 3.27 RSS | RSS includes mmapped weights; no chat template, so output rambles |
+| 2026-12-01 | llama-server b12774, streaming, thinking off | Qwen3-4B | Q4_K_M | 4096 | 86 (33 tok) · 533 (577 tok) · 2197 (2273 tok) | 43.4 → 38.6 as ctx grows | 3.47 RSS | Prefill ~1.1k tok/s; see benchmarks/llm_baseline.md |
+| 2026-12-01 | llama-server, prefix cache warm | Qwen3-4B | Q4_K_M | 4096 | 28 (2273 tok, 2272 cached) | 40.2 | — | vs 2158 ms cold |
+| 2026-12-01 | llama-server, thinking ON | Qwen3-4B | Q4_K_M | 4096 | first visible token 7022 | 42.5 | — | 250–420 hidden reasoning tokens first |
 
 | Date | Pipeline version | STT (ms) | First audio (ms) | End-to-end (ms) | Underruns | Notes |
 |---|---|---|---|---|---|---|
@@ -114,6 +117,8 @@
 | 2026-11-29 | 24-week plan (22 + 2 buffer) | 15 hrs/week |
 | 2026-11-30 | Local folder stays `Achilles' Song`; GitHub repo is `achilles-song` | Avoid quoting/URL issues from the space and apostrophe |
 | 2026-11-30 | Postgres installed, not running as a service | Not needed until Phase 5; saves RAM |
+| 2026-12-01 | Qwen3 thinking mode OFF on the voice path (`enable_thinking: false`) | Thinking pushed first visible token from 86 ms to ~7 s |
+| 2026-12-01 | Keep prompt prefix stable across turns (Phase 5 design constraint) | Prefix cache cut a 2.3k-token TTFT from 2158 ms to 28 ms |
 
 ---
 
@@ -139,3 +144,8 @@
 **Then (same day, after Lahar logged in to gh):** First commit, pushed public repo `achilles-song`. Downloaded Qwen3-4B Q4_K_M (2.3 GB, official Qwen/Qwen3-4B-GGUF; there's no official 2507-Instruct GGUF) and Whisper ggml-base.en (141 MB). llama-bench: prefill 1283 tok/s, decode 45.8 tok/s. whisper-cli transcribed a 3.2 s `say` clip exactly in 152 ms. Phase 0 done.
 **Learned:** Decode 45.8 tok/s × 2.32 GiB weights ≈ 114 GB/s effective, near the M5's memory bandwidth: decode streams every weight once per token. Prefill is ~28× faster per token because it batches tokens into matrix-matrix work (compute-bound).
 **Next:** `llama-server` with chat template; Phase 1 reading.
+
+### 2026-12-01 — Week 1 — ~2 hrs
+**Did:** Started Phase 1. Ran `llama-server` (Qwen3-4B Q4_K_M, `-c 4096 -np 1 --jinja -fa on --metrics`) and checked a non-streamed chat request. Wrote `benchmarks/llm_stream_bench.py` (stdlib-only SSE client: TTFT, first visible token, decode tok/s, inter-token gaps, server `timings`, peak RSS). Results in `benchmarks/llm_baseline.md`: TTFT 86 / 533 / 2197 ms for 33 / 577 / 2273-token prompts; decode 43.4 → 38.6 tok/s; thinking on → ~7 s to first visible token; warm prefix cache → 28 ms; peak RSS 3.47 GiB.
+**Learned:** TTFT ≈ prefill, linear in uncached prompt tokens (~1.1k tok/s). Decode slowdown with context matches the KV-cache bandwidth math (144 KiB/token → +13.5% bytes per step at 2.3k tokens → predicted 38.2, measured 38.6). Default Qwen3 chat template thinks first; the server splits it into `reasoning_content`. Bug of the day: naming a field `_stop` on a `threading.Thread` subclass shadows `Thread._stop()` and crashes `join()`.
+**Next:** `mlx-lm` on Qwen3-4B (4-bit) with the same benchmark; then `LLMClient`.
