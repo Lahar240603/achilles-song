@@ -155,7 +155,8 @@ def stream_once(
             delta = choice.get("delta", {})
             if "role" in delta and not r.role_chunk_ms:
                 r.role_chunk_ms = (now - t0) * 1000
-            text = delta.get("content") or delta.get("reasoning_content")
+            # Hidden thinking: "reasoning_content" (llama-server) or "reasoning" (mlx_lm.server).
+            text = delta.get("content") or delta.get("reasoning_content") or delta.get("reasoning")
             if text:
                 token_times.append(now)
                 if delta.get("content") and t_first_content is None:
@@ -181,6 +182,11 @@ def p(values: list[float], q: float) -> float:
     return s[min(len(s) - 1, int(round(q * (len(s) - 1))))]
 
 
+def fmt(v: float, nd: int) -> str:
+    """Servers without a `timings` block (e.g. mlx_lm.server) report 0: show n/a."""
+    return f"{v:.{nd}f}" if v else "n/a"
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--host", default="127.0.0.1")
@@ -188,6 +194,7 @@ def main() -> None:
     ap.add_argument("--runs", type=int, default=5)
     ap.add_argument("--max-tokens", type=int, default=128)
     ap.add_argument("--out", default="benchmarks/results")
+    ap.add_argument("--tag", default="llamacpp", help="runtime name used in the output filename")
     args = ap.parse_args()
 
     question = "In two sentences, explain why the sky is blue."
@@ -269,19 +276,20 @@ def main() -> None:
             f"| {p([r.ttft_ms for r in rs], 0.9):.0f} "
             f"| {statistics.median(r.ttfc_ms for r in rs):.0f} "
             f"| {statistics.median(r.decode_tok_s for r in rs):.1f} "
-            f"| {statistics.median(r.server_prefill_tok_s for r in rs):.0f} "
-            f"| {statistics.median(r.server_decode_tok_s for r in rs):.1f} "
+            f"| {fmt(statistics.median(r.server_prefill_tok_s for r in rs), 0)} "
+            f"| {fmt(statistics.median(r.server_decode_tok_s for r in rs), 1)} "
             f"| {p(gaps, 0.99):.1f} | {rs[-1].server_cached_tokens} |"
         )
 
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    path = out / f"llm_stream_{stamp}.json"
+    path = out / f"llm_stream_{args.tag}_{stamp}.json"
     path.write_text(
         json.dumps(
             {
                 "machine": platform.platform(),
+                "runtime": args.tag,
                 "peak_rss_gib": peak_gib,
                 "runs": args.runs,
                 "results": [asdict(r) for r in results],

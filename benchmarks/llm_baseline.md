@@ -1,7 +1,7 @@
 # LLM baseline — llama.cpp
 
-Phase 1 deliverable. First section (llama-server streaming) written 2026-12-01; MLX and the
-model × quant × context sweep get added later.
+Phase 1 deliverable. llama-server section written 2026-12-01; MLX comparison added 2026-12-03;
+the model × quant × context sweep comes later.
 
 ## Setup
 
@@ -59,7 +59,49 @@ Peak server RSS during the run: **3.47 GiB**. Raw data: `benchmarks/results/llm_
    buffers. That fits the roadmap budget (2.5–3.5 GB) but sits at the top of it; `-c 8192` would add
    another ~576 MiB.
 
+## MLX vs llama.cpp (2026-12-03)
+
+Same client script, same prompts, same machine (free memory 49% at start), 5 runs per scenario.
+
+| | llama.cpp | MLX |
+|---|---|---|
+| Runtime | llama-server b12774 | `mlx_lm.server` 0.32.2 (mlx 0.32.5) |
+| Weights | `Qwen3-4B-Q4_K_M.gguf`, 2.32 GiB | `mlx-community/Qwen3-4B-4bit`, 2.11 GiB (4-bit, group size 64) |
+| Server command | see Setup above | `.venv/bin/mlx_lm.server --model models/mlx/Qwen3-4B-4bit --port 8081 --temp 0.7` |
+| Benchmark command | `llm_stream_bench.py --runs 5` | `llm_stream_bench.py --runs 5 --port 8081 --tag mlx` |
+
+| Scenario (thinking off unless noted) | llama.cpp TTFT p50 | MLX TTFT p50 | llama.cpp decode tok/s | MLX decode tok/s |
+|---|---|---|---|---|
+| Short (~30 tok) | **86 ms** | 108 ms | 43.4 | **45.7** |
+| ~577 tok | 533 ms | **404 ms** | 42.3 | **43.8** |
+| ~2,270 tok | 2,197 ms | **1,633 ms** | 38.6 | 38.8 |
+| Short, thinking on: first *visible* token | 7,022 ms | 5,751 ms | 42.5 | 44.6 |
+| ~2,270 tok, same prompt again (prefix cache warm) | **28 ms** | 194 ms (87 ms in a re-run) | 40.2 | 38.6 |
+
+Raw data: `benchmarks/results/llm_stream_mlx_20261203-235224.json`.
+Direct (no server) check with `mlx_lm.stream_generate` on the 2,264-token prompt: prefill 1,348 tok/s, decode 40.9 tok/s, MLX peak memory 3.18 GB.
+
+### Memory: the tools disagree, and why
+
+| Measure | llama-server | mlx_lm.server |
+|---|---|---|
+| RSS (`ps`) | 3.49 GiB | 2.17–2.36 GiB |
+| `phys_footprint` (`footprint <pid>`) | 1.18 GB | 5.93 GB after the benchmark; 4.36 GB with `--prompt-cache-size 2` |
+| Runtime's own peak | — | 3.18 GB (`mx.get_peak_memory`) |
+
+- **llama.cpp memory-maps the GGUF file.** Those pages count in RSS but not in `phys_footprint`, because they're backed by the file and macOS can drop them and re-read them. So RSS (3.5 GiB) is the honest number for llama.cpp.
+- **MLX copies weights into its own GPU buffers** (anonymous memory: counted in footprint, mostly not in RSS). On top of that, the server keeps old KV caches for its prompt cache, and MLX's allocator holds on to freed buffers for reuse. That's why the footprint grows to ~6 GB even though one request peaks at ~3.2 GB.
+- **What this means for us:** for the 16 GB budget, measure MLX with `phys_footprint`, not RSS. In our own `LLMClient` we should cap MLX's buffer cache (`mx.set_cache_limit`) and the prompt-cache size, or MLX alone could take 4–6 GB.
+
+### What the numbers mean
+
+1. **Decode is a tie** (within ~5%). Both read about 2.1–2.3 GB of weights per token through the same memory bus, so they hit the same bandwidth limit. That is the cleanest evidence so far that decode is memory-bound: different code, same speed.
+2. **MLX prefills ~30% faster on long prompts** (≈1,390 vs ≈1,065 tok/s at 2.3k tokens). Prefill is compute-bound (matrix × matrix), so kernel quality matters, and MLX's Apple-GPU matmul kernels are faster here. On tiny prompts llama.cpp wins by ~20 ms of fixed overhead.
+3. **llama.cpp's prefix cache is much stronger** (28 ms vs 90–190 ms). For a multi-turn voice assistant, most turns are "same history + a short new message", so this matters more than raw prefill speed.
+4. **The two 4-bit files aren't identical.** Q4_K_M keeps some tensors at 6 bits (≈4.9 bits/weight on average); MLX 4-bit is a flat 4 bits plus per-64-weight scales (≈4.5 bits/weight). MLX's file is ~9% smaller, which may cost some quality. We haven't measured quality yet.
+
+**Takeaway for the voice pipeline:** decode speed is equal, so pick on TTFT and memory. llama.cpp wins on multi-turn latency (prefix cache) and has predictable memory. MLX wins on long cold prompts (e.g. first turn with a big RAG context). Keep both behind `LLMClient` as planned; llama.cpp is the default for now.
+
 ## Not measured yet
-- MLX (`mlx-lm`) on the same model.
 - Q8_0 vs Q4_K_M, 3B vs 4B vs 7B, context 8k.
 - Concurrency (`-np > 1`), and first-run cold start (model load ~0.3 s from Phase 0).
